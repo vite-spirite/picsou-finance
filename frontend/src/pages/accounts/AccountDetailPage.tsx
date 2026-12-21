@@ -5,7 +5,7 @@ import { useTranslation } from 'react-i18next'
 import {
   useAccount, useAccounts, useAccountDeletionImpact, useCrowdfundingLoans, useAccountHistory, useHoldingsWithLivePrices, useAccountPositions,
   useAccountTransactions, useAddTransaction, useDeleteTransaction,
-  useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
+  useMergeTransactions, useTransactionConflicts, useUpdateTransaction, useUpdateHolding, useDeleteHolding, useImportTRTransactions,
   useUpdateAccount, useDeleteAccount, useUpdateDebtMetadata, useRealEstateSummary, useLoanSummary, holdingToPortfolioLine,
 } from '@/features/accounts/hooks'
 import { useCategories, useMerchantLogoUrl } from '@/features/budget/hooks'
@@ -22,6 +22,8 @@ import { LoanInterestChange } from '@/components/crowdfunding/LoanInterestChange
 import { LoanRepaymentsView } from '@/components/crowdfunding/LoanRepaymentsView'
 import { isCollectingLine, loanForLine } from '@/components/crowdfunding/platform-line'
 import { TransactionsList } from '@/components/shared/TransactionsList'
+import { MergeTransactionsDialog } from '@/components/shared/MergeTransactionsDialog'
+import { TransactionImportConflictsCard } from '@/components/shared/TransactionImportConflictsCard'
 import { AddTransactionModal } from '@/components/shared/AddTransactionModal'
 import { AccountForm, type AccountFormData } from '@/components/shared/AccountForm'
 import { ConfirmDialog } from '@/components/shared/ConfirmDialog'
@@ -58,12 +60,14 @@ import { Card } from '@astryxdesign/core/Card'
 import { Icon } from '@astryxdesign/core/Icon'
 import { MoreMenu } from '@astryxdesign/core/MoreMenu'
 import { Skeleton } from '@astryxdesign/core/Skeleton'
+import { Text } from '@astryxdesign/core/Text'
 import { Tab, TabList } from '@astryxdesign/core/TabList'
 import type { DropdownMenuOption } from '@astryxdesign/core/DropdownMenu'
 import { CalendarBlank, FileArrowUp, PencilSimple, Plus, Trash } from '@phosphor-icons/react'
 import { useMoney } from '@/hooks/use-money'
 import { getCachedDateTimeFormat, localeFromLanguage, toDate, toLocalIsoDate } from '@/lib/utils'
 import { accountTypeLabelKey, CASH_ACCOUNT_TYPES, HOLDING_ACCOUNT_TYPES, INVESTMENT_ACCOUNT_TYPES, isEuroTransaction } from '@/lib/constants'
+import { duplicateTransactionGroups } from '@/lib/transactions'
 import type { AccountRequest, HoldingResponse, Transaction } from '@/types/api'
 import { AccountsSummaryCard, type SummaryFact } from './AccountsSummaryCard'
 import { accountTemplate, drawsBalanceCurve, monthFlows } from './account-template'
@@ -133,6 +137,7 @@ export function AccountDetailPage() {
   const addTxMutation = useAddTransaction(accountId)
   const deleteTxMutation = useDeleteTransaction(accountId)
   const updateTxMutation = useUpdateTransaction(accountId)
+  const mergeTxMutation = useMergeTransactions(accountId)
   const deleteHoldingMutation = useDeleteHolding(accountId)
   const updateHoldingMutation = useUpdateHolding(accountId)
   const importTRMutation = useImportTRTransactions(accountId)
@@ -166,6 +171,18 @@ export function AccountDetailPage() {
   const [editError, setEditError] = useState<string | null>(null)
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
   const [showAddTx, setShowAddTx] = useState(false)
+  const [showMerge, setShowMerge] = useState(false)
+  // Every opening of the merge dialog gets a generation: an older merge resolving after a close
+  // and reopen must not close the newer dialog.
+  const mergeDialogGenerationRef = useRef(0)
+  const canResolveLbpIssues = account?.canMergeDuplicates === true && account.isOwner !== false
+  const {
+    data: transactionConflicts,
+    isError: conflictsFailed,
+    refetch: refetchConflicts,
+  } = useTransactionConflicts(accountId, canResolveLbpIssues)
+  const conflicts = Array.isArray(transactionConflicts) ? transactionConflicts : []
+  const duplicateGroups = useMemo(() => duplicateTransactionGroups(transactions ?? []), [transactions])
   const { data: deletionImpact } = useAccountDeletionImpact(showDeleteConfirm ? accountId : null)
 
   const editDefaultValues: Partial<AccountFormData> | undefined = useMemo(() => {
@@ -280,6 +297,7 @@ export function AccountDetailPage() {
     setEditError(null)
     setShowDeleteConfirm(false)
     setDeleteAccountError(null)
+    setShowMerge(false)
     setSelectedTicker(null)
     setEditingHolding(null)
     setClassifyingHolding(null)
@@ -465,6 +483,16 @@ export function AccountDetailPage() {
         singleAccount
         hidesTitle={inTab}
         actions={<>
+          {duplicateGroups.length > 0 && account.canMergeDuplicates === true && account.isOwner !== false && (
+            <Button
+              label={t('transactions.merge.action')}
+              variant="secondary"
+              onClick={() => {
+                mergeDialogGenerationRef.current += 1
+                setShowMerge(true)
+              }}
+            />
+          )}
           {account.provider === 'Trade Republic' && account.type === 'CHECKING' && (
             <Button
               label={t('accounts.importCsvTR')}
@@ -597,6 +625,30 @@ export function AccountDetailPage() {
       {/* Why the curve of a synced PEA or securities account starts late: the lines without a price. */}
       {account && !account.isManual && (account.type === 'PEA' || account.type === 'COMPTE_TITRES') && (
         <HistoryGapsNotice key={`history-gaps-${account.id}`} accountId={account.id} canFollow={account.isOwner !== false} />
+      )}
+
+      {account && canResolveLbpIssues && conflictsFailed && transactionConflicts === undefined && (
+        <Card padding={5}>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <Text type="supporting" color="secondary">{t('transactions.conflicts.loadError')}</Text>
+            <Button
+              label={t('common.retry')}
+              variant="secondary"
+              size="sm"
+              onClick={() => void refetchConflicts()}
+            />
+          </div>
+        </Card>
+      )}
+
+      {account && canResolveLbpIssues && conflicts.length > 0 && (
+        <TransactionImportConflictsCard
+          key={`conflicts-${account.id}`}
+          accountId={account.id}
+          conflicts={conflicts}
+          transactions={transactions ?? []}
+          accountProvider={account.provider}
+        />
       )}
 
       {/* Loan detail */}
@@ -739,6 +791,25 @@ export function AccountDetailPage() {
           accountType={account.type}
           onSubmit={async (data) => { await addTxMutation.mutateAsync(data) }}
           isLoading={addTxMutation.isPending}
+        />
+      )}
+
+      {/* Merge duplicate synced rows (La Banque Postale relabels leave an old and a new row) */}
+      {account && (
+        <MergeTransactionsDialog
+          open={showMerge}
+          onOpenChange={setShowMerge}
+          transactions={transactions ?? []}
+          accountProvider={account.provider}
+          onMerge={async (data) => {
+            const generation = mergeDialogGenerationRef.current
+            const requestAccountId = account.id
+            await mergeTxMutation.mutateAsync(data)
+            if (mergeDialogGenerationRef.current !== generation
+              || !Object.is(activeAccountIdRef.current, requestAccountId)) return
+            toast.success(t('transactions.merge.success'))
+            setShowMerge(false)
+          }}
         />
       )}
 

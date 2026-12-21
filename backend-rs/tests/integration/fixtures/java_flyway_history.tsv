@@ -178,3 +178,7 @@
 178	182	account cash history	SQL	V182__account_cash_history.sql	-1836935993	t
 179	183	price split	SQL	V183__price_split.sql	-1899356211	t
 180	184	sg sidecar session	SQL	V184__sg_sidecar_session.sql	93463708	t
+181	185	transaction external id alias	SQL	V185__transaction_external_id_alias.sql	-377113106	t
+182	186	transaction import conflict	SQL	V186__transaction_import_conflict.sql	812760936	t
+183	187	transaction alias merge confirmed	SQL	V187__transaction_alias_merge_confirmed.sql	-1276263670	t
+184	188	lbp card budget source	SQL	V188__lbp_card_budget_source.sql	-130840277	t

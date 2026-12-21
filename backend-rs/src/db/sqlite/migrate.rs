@@ -54,6 +54,13 @@ const V21_AMEX_STORED_CREDENTIALS: &str =
     include_str!("migrations/V21__amex_stored_credentials.sql");
 const V22_IBKR_CASH_HISTORY_BACKFILL: &str =
     include_str!("migrations/V22__ibkr_cash_history_backfill.sql");
+const V32_TRANSACTION_EXTERNAL_ID_ALIAS: &str =
+    include_str!("migrations/V32__transaction_external_id_alias.sql");
+const V33_TRANSACTION_IMPORT_CONFLICT: &str =
+    include_str!("migrations/V33__transaction_import_conflict.sql");
+const V34_TRANSACTION_ALIAS_MERGE_CONFIRMED: &str =
+    include_str!("migrations/V34__transaction_alias_merge_confirmed.sql");
+const V35_LBP_CARD_BUDGET_SOURCE: &str = include_str!("migrations/V35__lbp_card_budget_source.sql");
 const V23_LINXEA_SIDECAR_SESSION: &str = include_str!("migrations/V23__linxea_sidecar_session.sql");
 
 const V24_BALANCE_SNAPSHOT_CARRIED_BACK: &str =
@@ -357,6 +364,34 @@ pub fn migrations() -> Vec<SqliteMigration> {
             sql: V31_SG_SIDECAR_SESSION,
             checksum: sha256_checksum(V31_SG_SIDECAR_SESSION),
             mode: MigrationMode::TableRebuild,
+        },
+        SqliteMigration {
+            version: "32",
+            description: "transaction external id alias",
+            sql: V32_TRANSACTION_EXTERNAL_ID_ALIAS,
+            checksum: sha256_checksum(V32_TRANSACTION_EXTERNAL_ID_ALIAS),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "33",
+            description: "transaction import conflict",
+            sql: V33_TRANSACTION_IMPORT_CONFLICT,
+            checksum: sha256_checksum(V33_TRANSACTION_IMPORT_CONFLICT),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "34",
+            description: "transaction alias merge confirmed",
+            sql: V34_TRANSACTION_ALIAS_MERGE_CONFIRMED,
+            checksum: sha256_checksum(V34_TRANSACTION_ALIAS_MERGE_CONFIRMED),
+            mode: MigrationMode::Transactional,
+        },
+        SqliteMigration {
+            version: "35",
+            description: "lbp card budget source",
+            sql: V35_LBP_CARD_BUDGET_SOURCE,
+            checksum: sha256_checksum(V35_LBP_CARD_BUDGET_SOURCE),
+            mode: MigrationMode::Transactional,
         },
     ]
 }
@@ -1757,4 +1792,6 @@ mod tests {
         .expect("v31");
         db.verify_schema().expect("schema parity after V31");
     }
+
+
 }
