@@ -1,0 +1,64 @@
+name: Copy images to the old address
+
+# The repository moved to an organization on 2026-12-26. Its GHCR packages did not follow, and the
+# installs made before still pull ghcr.io/cloeille/…. After each release and each nightly, this copies
+# there what docker.yml and nightly.yml published under this repository's own name
+# (docs/decisions/2026-12-26-images-at-the-old-address.md). Nothing else depends on this file: to
+# retire the old address, delete it with old_address.py and its test.
+on:
+  workflow_run:
+    workflows: [CI, Publish nightly]
+    types: [completed]
+  # To finish a failed copy, once its cause is fixed.
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  copy:
+    # A fork publishes under its own name and has no old address. A manual run may name another branch,
+    # whose script must not meet the token. Of the CI runs, only a tag's publishes something to copy. The
+    # conclusion does not matter: a nightly whose desktop build failed has its images out.
+    if: >-
+      github.repository == 'Picsou-Finance/picsou-finance' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.path == '.github/workflows/nightly.yml' ||
+      (github.event.workflow_run.path == '.github/workflows/ci.yml' &&
+      github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch != 'main' &&
+      !startsWith(github.event.workflow_run.head_branch, 'release/')))
+    # Two copies at once could leave an older release under `latest`. A copy that waits takes whatever is
+    # published when it starts, so GitHub may drop all but the newest one. On the job, not the workflow:
+    # there, the end of any pull request's CI run would replace a waiting copy, then be skipped.
+    concurrency: {group: old-address, cancel-in-progress: false}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: {contents: read}
+    env:
+      OLD_OWNER: cloeille
+    steps:
+      # The default branch, never the commit of the run that started this one: the token below can write.
+      # The full history, to read which connectors the commit of each release had.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: {persist-credentials: false, fetch-depth: 0}
+      # GITHUB_TOKEN lost its access to these packages with the transfer. This is a classic token of
+      # the account that owns them, with the `write:packages` scope alone.
+      - name: Sign in to the old address
+        env:
+          TOKEN: ${{ secrets.OLD_GHCR_TOKEN }}
+          # skopeo's default place depends on a user session, which a runner may not have.
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/old-address.json
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::The OLD_GHCR_TOKEN secret is missing: installs that pull ghcr.io/$OLD_OWNER do not get this version"
+            exit 1
+          fi
+          if ! printf '%s' "$TOKEN" | skopeo login ghcr.io --username "$OLD_OWNER" --password-stdin; then
+            echo "::error::GHCR refused OLD_GHCR_TOKEN, which may have expired: installs that pull ghcr.io/$OLD_OWNER do not get this version"
+            exit 1
+          fi
+      - name: Copy what changed
+        env:
+          REGISTRY_AUTH_FILE: ${{ runner.temp }}/old-address.json
+        run: |
+          owner=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          python3 .github/scripts/old_address.py "ghcr.io/$owner" "ghcr.io/$OLD_OWNER" picsou-finance

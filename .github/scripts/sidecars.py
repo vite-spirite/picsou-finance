@@ -37,7 +37,8 @@ def inventory():
     return sidecars
 
 
-def publish_matrix(repository):
+def publish_matrix(repository, sidecars=None):
+    """One entry per image; `sidecars` replaces the inventory of this checkout, for another commit."""
     app = {"name": "app", "image": repository, "context": ".", "dockerfile": "docker/Dockerfile", "versioned": True}
     demo = {
         "name": "demo",
@@ -55,7 +56,7 @@ def publish_matrix(repository):
             "base": sidecar["base"],
             "versioned": False,
         }
-        for sidecar in inventory()
+        for sidecar in (inventory() if sidecars is None else sidecars)
     ]
 
 

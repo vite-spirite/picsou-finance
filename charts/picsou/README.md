@@ -36,6 +36,11 @@ main. A chart published from main pins the images of its own commit rather than
 `nightly`, so a given chart version always deploys the same code. The `nightly` images
 move only when a maintainer publishes one, so this channel is ahead of them.
 
+The repository moved to the `Picsou-Finance` organization on 2026-12-26. Releases are published at both
+addresses. The main channel, and the `sha-<short>` images, go only to
+`oci://ghcr.io/picsou-finance/charts/picsou` and `ghcr.io/picsou-finance/picsou-finance`: an install that
+follows main has to change its address.
+
 A typical `values.yaml`:
 
 ```yaml

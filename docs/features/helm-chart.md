@@ -1,6 +1,6 @@
 # Feature: Kubernetes deployment (Helm chart)
 
-> Last updated: 2026-12-23
+> Last updated: 2026-12-26
 
 ## Context
 
@@ -59,6 +59,11 @@ and publishes to `oci://ghcr.io/<owner>/charts/picsou`:
   network call: the checkout token is not persisted, so `git ls-remote` could not authenticate on a
   private repository. The version must be a valid semantic version (no leading zero in a numeric
   pre-release identifier), otherwise nothing is published.
+
+Release charts are then copied to `oci://ghcr.io/cloeille/charts/picsou`, their address before the repository moved.
+The copy names the images of the new address. The `--devel` pre-releases of `main` are not copied: an install
+that follows them must take the chart from `oci://ghcr.io/picsou-finance/charts/picsou`
+([why](../decisions/2026-12-26-images-at-the-old-address.md)).
 
 The chart checkout fetches full history and tags. Main version selection uses local
 `git tag --list` without a remote lookup. The timestamp comes from the HEAD commit

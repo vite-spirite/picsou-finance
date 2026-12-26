@@ -1589,7 +1589,7 @@ class JobTimeoutTest(unittest.TestCase):
     FILE_CAP = {"ci.yml": 20, "codeql.yml": 60, "docker.yml": 30, "desktop-release.yml": 40, "stale.yml": 10,
                 "pr-rules.yml": 5, "issue-labels.yml": 5,
                  "pr-triage.yml": 5, "prepare-release.yml": 5, "dependabot-merge.yml": 5,
-                 "nightly.yml": 10}
+                 "nightly.yml": 10, "old-address.yml": 20}
     JOB_CAP = {
         ("ci.yml", "e2e"): 30,  # bimodal: most runs take 2 min, the slow tail 9-15 min
         # The Rust jobs with no dependency cache; a backend-rs leg then takes 10 min, under the file's cap.
@@ -1927,6 +1927,8 @@ def _eval_gha_expr(expr, ctx):
                 return json.loads(args[0])
             if ident == "contains":
                 return args[1] in args[0]
+            if ident == "startsWith":
+                return args[0].startswith(args[1])
             raise AssertionError(f"unsupported function {ident!r} in {expr!r}")
         return lookup(ident)
 
