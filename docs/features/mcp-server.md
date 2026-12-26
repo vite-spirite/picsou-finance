@@ -1,6 +1,6 @@
 # Feature: Embedded MCP server + scoped access-keys
 
-> Last updated: 2026-12-17
+> Last updated: 2026-12-25
 
 ## Context
 
@@ -88,7 +88,7 @@ source without a connector, with an `accounts:write` key. See [Snapshot hook](./
 
 **Frontend**
 - `frontend/src/features/accessKeys/{api,hooks,scopes,snippets,status,transport}.ts` — TanStack Query layer + scope/status/snippet helpers; `transport.ts` tells whether the page is plain HTTP off this computer.
-- `frontend/src/pages/settings/sections/AccessKeysSection.tsx` + `McpQuickConnect.tsx` + `scope-summary.ts` — the Settings → Applications UI (key list, create dialog, one-time secret reveal, multi-client quick-connect block, revoke), in Astryx.
+- `frontend/src/pages/settings/sections/AccessKeysSection.tsx` + `McpQuickConnect.tsx` + `scope-summary.ts` — the Settings → Applications UI (key list, create dialog, one-time secret reveal, multi-client quick-connect block, revoke, delete once revoked), in Astryx.
 - `i18n/locales/{fr,en,de,es}.json` — the `accessKeys.*` namespace.
 
 **Deployment — reverse proxy** (the public `https://<host>/mcp` path; see Gotchas)
@@ -99,7 +99,18 @@ Each key row says what the key may do in words (`scopeSummary`: "Read: Accounts,
 "Read: all" for a whole group), never the server's scope ids, then, one a line, its last use, the date that matters for its
 state (when it expires, when it expired, or when it was revoked; nothing for a key without an
 end) and its prefix. A revoked key
-has no revoke button left. Each revoke button is named after its key for a screen reader.
+has a delete button in place of the revoke button. Each button is named after its key for a screen
+reader.
+
+Revoking and deleting are two steps. `DELETE /api/access-keys/{id}` revokes: the key stops working
+and its row stays, with the date. Revoking twice is a success and never deletes the row.
+`DELETE /api/access-keys/revoked/{id}` then removes the row for good. It answers 404 for a key that
+is not revoked, so an active or expired key must be revoked first, and for another member's key.
+A key that no longer exists is a 404 for both routes, and the page then reads its list again, so the
+row leaves. Deleting takes that 404 as done: the key is gone, which is what was asked, often by a
+first call whose answer was lost. Revoking still shows it as an error. After any other failure the
+list is not read again: a failed read replaces the page with `/error/500` and would hide the error
+the dialog shows.
 
 The create dialog (600 px, Astryx `Dialog` with a `DialogForm`) asks for a name, an expiry preset
 (7, 30, 60 or 90 days, 90 by default, or never) and the permissions. Each group, reading and
@@ -448,6 +459,7 @@ Frontend (`make test-frontend`):
 - `frontend/src/features/accessKeys/status.test.ts` — `keyStatus` (revoked > expired > active, boundary at "now").
 - `frontend/src/features/accessKeys/snippets.test.ts` — one-command CLI snippets, flag ordering, IPv6 shell quoting, and Claude Desktop JSON preservation.
 - `frontend/src/pages/settings/sections/AccessKeysSection.test.tsx` — key rows in words with their state's date and named revoke buttons, client tabs wired to their panel, the plain-HTTP warning, group checkboxes (mixed, complete, empty), expiry presets, the one-time secret that Escape cannot close and Done clears, the endpoint copy, the revoke confirmation.
+- `frontend/src/pages/settings/sections/AccessKeysSection.requests.test.tsx` — the section over its real hooks and API client: the route each button calls, the row that leaves once deleted or already gone, the second try after a lost answer, the error that stays in the dialog when the call fails.
 - `frontend/src/pages/settings/sections/scope-summary.test.ts` and `frontend/src/features/accessKeys/transport.test.ts` — the scope summary lines and the plain-HTTP rule (loopback and `*.localhost` count as this computer).
 
 **Not covered by unit tests** (they run on a single thread, so they can't reproduce it): the
