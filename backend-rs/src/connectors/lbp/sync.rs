@@ -1257,7 +1257,7 @@ async fn upsert_transactions(
                 row.date = line.date;
                 row.description = line.label.clone();
                 row.amount = line.amount;
-                let saved = transactions::update(&mut *conn, &row).await?;
+                let saved = transactions::update_synced(&mut *conn, &row, row.category_id).await?;
                 transactions::clear_import_conflict(&mut *conn, account.id, &line.external_id)
                     .await?;
                 if let Some(current) = saved.external_id.as_deref() {
