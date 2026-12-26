@@ -588,17 +588,17 @@ async fn v168_reclassifies_auto_tr_cash_legs_and_drops_unused_purchase_category(
     assert_eq!(remaining_old, vec![9202, 9302, 9402, 9502]);
 }
 
-const V176: &str = "V176__transaction_external_id_alias.sql";
+const V185: &str = "V185__transaction_external_id_alias.sql";
 
 #[tokio::test]
-async fn v176_backfills_existing_external_ids_as_aliases() {
+async fn v185_backfills_existing_external_ids_as_aliases() {
     let db = fresh_database().await;
     let mut conn = connect(&db).await;
-    let v176 = flyway::migrations()
+    let v185 = flyway::migrations()
         .unwrap()
         .into_iter()
-        .find(|m| m.script == V176)
-        .expect("V176 is embedded");
+        .find(|m| m.script == V185)
+        .expect("V185 is embedded");
     sqlx::raw_sql("DROP TABLE transaction_external_id_alias")
         .execute(&mut conn)
         .await
@@ -617,7 +617,7 @@ async fn v176_backfills_existing_external_ids_as_aliases() {
     .await
     .unwrap();
 
-    sqlx::raw_sql(sqlx::AssertSqlSafe(v176.sql.as_str()))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v185.sql.as_str()))
         .execute(&mut conn)
         .await
         .unwrap();
@@ -631,17 +631,17 @@ async fn v176_backfills_existing_external_ids_as_aliases() {
     assert_eq!(aliases, vec![(9001, "lbp_old".to_owned())]);
 }
 
-const V178: &str = "V178__transaction_alias_merge_confirmed.sql";
+const V187: &str = "V187__transaction_alias_merge_confirmed.sql";
 
 #[tokio::test]
-async fn v178_marks_non_current_aliases_as_explicit_merges() {
+async fn v187_marks_non_current_aliases_as_explicit_merges() {
     let db = fresh_database().await;
     let mut conn = connect(&db).await;
-    let v178 = flyway::migrations()
+    let v187 = flyway::migrations()
         .unwrap()
         .into_iter()
-        .find(|m| m.script == V178)
-        .expect("V178 is embedded");
+        .find(|m| m.script == V187)
+        .expect("V187 is embedded");
     sqlx::raw_sql(
         "ALTER TABLE transaction_external_id_alias DROP COLUMN merge_confirmed;
          INSERT INTO family_member (id, display_name) VALUES (910, 'Doe');
@@ -656,7 +656,7 @@ async fn v178_marks_non_current_aliases_as_explicit_merges() {
     .await
     .unwrap();
 
-    sqlx::raw_sql(sqlx::AssertSqlSafe(v178.sql.as_str()))
+    sqlx::raw_sql(sqlx::AssertSqlSafe(v187.sql.as_str()))
         .execute(&mut conn)
         .await
         .unwrap();
