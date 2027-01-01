@@ -789,7 +789,7 @@ export interface GoalProgress {
    * 0 and true. Meaningless for it — never render them without checking `type` first.
    */
   monthsLeft: number
-  isOnTrack: boolean
+  isOnTrack?: boolean | null
 
   /** RECURRING_INVESTMENT only. */
   monthlyAmount: number | null
@@ -879,6 +879,9 @@ export interface GoalMonthEntry {
   manualActual: number | null
   override: number | null
   effective: number | null
+  source?: 'TRANSFERS' | 'SNAPSHOTS' | 'MIXED' | null
+  incomplete?: boolean
+  returns?: number | null
 }
 
 /**

@@ -126,5 +126,6 @@ export function savingsGoalState(goal: GoalProgress, today: string): SavingsGoal
   if (target > 0 && goal.currentTotal >= target) return 'reached'
   if (goal.deadline == null) return null
   if (goal.deadline.slice(0, 7) < today.slice(0, 7)) return 'late'
+  if (goal.isOnTrack == null) return null
   return goal.isOnTrack ? 'onTrack' : 'late'
 }

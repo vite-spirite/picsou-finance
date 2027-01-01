@@ -2,6 +2,7 @@
 //! GoalService).
 
 pub mod dto;
+mod history;
 pub mod months;
 pub mod progress;
 pub mod repo;
@@ -15,6 +16,7 @@ use rust_decimal::Decimal;
 use self::dto::{
     GoalMonthEntryResponse, GoalProgressResponse, GoalRequest, GoalType, MonthAmountRequest,
 };
+use self::history::MonthActuals;
 use self::months::YearMonth;
 use self::progress::Ctx;
 use self::repo::{Allocation, Goal, MonthTable, goal_not_found};
@@ -291,21 +293,27 @@ pub async fn monthly_entries(
     let overrides = repo::month_amounts(&mut conn, MonthTable::Override, id).await?;
     let manuals = repo::month_amounts(&mut conn, MonthTable::Manual, id).await?;
     let end = YearMonth::of(goal.deadline.ok_or_else(progress::not_a_savings_target)?);
-    let actuals = progress::MonthActuals::load(&mut conn, &ctx, &goal).await?;
+    let actuals = MonthActuals::load(&mut conn, &ctx, &goal).await?;
     let mut entries = Vec::new();
-    let mut month = effective_start_month(&ctx, &goal);
+    let mut month = actuals.first_transfer_month().map_or_else(
+        || effective_start_month(&ctx, &goal),
+        |first| first.min(effective_start_month(&ctx, &goal)),
+    );
     while month <= end {
         let ym = month.to_string();
-        let actual = actuals.of(month);
+        let computed = actuals.of(month);
         let manual = manuals.get(&ym).copied();
         let override_amount = overrides.get(&ym).copied();
         entries.push(GoalMonthEntryResponse {
             objective: Some(override_amount.unwrap_or(objective)),
-            effective: manual.or(actual),
+            effective: manual.or(computed.actual),
             year_month: ym,
-            actual,
+            actual: computed.actual,
             manual_actual: manual,
             override_amount,
+            source: computed.source,
+            incomplete: computed.incomplete,
+            returns: computed.returns,
         });
         month = month.plus_months(1);
     }
@@ -322,7 +330,15 @@ async fn extend_by(
     let mut conn = state.db.pool_handle();
     let mut goal = require_savings_target(get_or_throw(&mut conn, id, auth.member_id).await?)?;
     state.wealth.savings.account_responses()?;
-    let start = effective_start_month(&Ctx::of(state), &goal).plus_months(-months);
+    let ctx = Ctx::of(state);
+    let mut start = effective_start_month(&ctx, &goal);
+    if let Some(first_transfer) = MonthActuals::load(&mut conn, &ctx, &goal)
+        .await?
+        .first_transfer_month()
+    {
+        start = start.min(first_transfer);
+    }
+    let start = start.plus_months(-months);
     repo::set_history_start(&mut conn, id, &start.to_string(), state.clock.now()).await?;
     goal.history_start_month = Some(start.to_string());
     progress::to_response(state, &mut conn, &goal).await
@@ -385,7 +401,8 @@ async fn change_month(
     }
     let ctx = Ctx::of(state);
     let objective = progress::monthly_needed(&mut conn, &ctx, &goal).await?;
-    let actual = progress::actual_for_month(&mut conn, &ctx, &goal, month).await?;
+    let computed = MonthActuals::load(&mut conn, &ctx, &goal).await?.of(month);
+    let actual = computed.actual;
     let other = match change.table {
         MonthTable::Override => MonthTable::Manual,
         MonthTable::Manual => MonthTable::Override,
@@ -410,6 +427,9 @@ async fn change_month(
         manual_actual: manual,
         override_amount,
         effective,
+        source: computed.source,
+        incomplete: computed.incomplete,
+        returns: computed.returns,
     })
 }
 

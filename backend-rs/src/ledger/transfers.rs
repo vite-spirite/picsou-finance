@@ -211,7 +211,7 @@ async fn categories_by_rule(
 /// cash leg counts as a candidate, a manual, typed or same-account one included, so it makes a
 /// group ambiguous; the pair is then taken only when both legs are pairable and sit on two
 /// different accounts.
-fn unique_pairs(legs: &[Transaction], transfer: &HashSet<i64>) -> Vec<(usize, usize)> {
+pub(crate) fn unique_pairs(legs: &[Transaction], transfer: &HashSet<i64>) -> Vec<(usize, usize)> {
     let mut credits_by_key: HashMap<(String, Decimal), Vec<usize>> = HashMap::new();
     for (i, leg) in legs.iter().enumerate() {
         if leg.amount > Decimal::ZERO {
@@ -261,7 +261,7 @@ fn key(tx: &Transaction) -> (String, Decimal) {
 
 /// Any leg that could be the other side of a transfer. Budget-neutral rows and Trade Republic
 /// TRADING rows are left out: their importer already pairs them.
-fn is_candidate(tx: &Transaction) -> bool {
+pub(crate) fn is_candidate(tx: &Transaction) -> bool {
     !tx.amount.is_zero()
         && !tx.budget_neutral
         && !tx

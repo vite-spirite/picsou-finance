@@ -227,7 +227,7 @@ pub struct GoalProgressResponse {
     pub monthly_needed: Option<Decimal>,
     #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
     pub avg_monthly_contribution: Option<Decimal>,
-    pub is_on_track: bool,
+    pub is_on_track: Option<bool>,
     #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
     pub surplus: Option<Decimal>,
     #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
@@ -257,4 +257,18 @@ pub struct GoalMonthEntryResponse {
     pub override_amount: Option<Decimal>,
     #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
     pub effective: Option<Decimal>,
+    pub source: Option<ContributionSource>,
+    /// The ledger cannot establish a complete contribution amount for this month.
+    pub incomplete: bool,
+    /// Balance change left after the computed contributions.
+    #[serde(with = "rust_decimal::serde::arbitrary_precision_option")]
+    pub returns: Option<Decimal>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ContributionSource {
+    Transfers,
+    Snapshots,
+    Mixed,
 }

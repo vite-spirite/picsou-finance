@@ -1,7 +1,9 @@
 //! Goal endpoints: progress, member scoping, monthly entries, history start, overrides.
 
+use chrono::{Datelike, Months, NaiveDate};
 use picsou::ledger::accounts::NewAccount;
-use picsou::ledger::model::AccountType;
+use picsou::ledger::model::{AccountType, NewTransaction};
+use picsou::ledger::{snapshots, transactions, transfers};
 use picsou::testing::{Client, TestApp};
 use serde_json::{Value, json};
 
@@ -53,7 +55,7 @@ async fn a_savings_target_reports_its_progress() {
     assert_eq!(body["monthsLeft"], 6);
     assert_eq!(body["monthlyNeeded"].to_string(), "2500.00");
     assert_eq!(body["accounts"][0]["id"], livret);
-    assert_eq!(body["isOnTrack"], true);
+    assert!(body["isOnTrack"].is_null());
 }
 
 #[tokio::test]
@@ -568,4 +570,207 @@ async fn a_loans_carried_back_instalments_are_no_contribution_in_any_goal_view()
             .await
             .unwrap();
     }
+}
+
+#[tokio::test]
+async fn snapshot_fallback_reports_its_source_and_manual_actual_still_wins() {
+    let f = Fixture::new().await;
+    let savings = f.account(f.member, AccountType::Savings, "230").await;
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "INSERT INTO balance_snapshot (account_id, date, balance, invested_amount, created_at, source) VALUES \
+             ({savings}, '2025-10-31', 100, 100, now(), 'DERIVED'), \
+             ({savings}, '2025-11-30', 230, 230, now(), 'DERIVED')"
+        ))
+        .await
+        .unwrap();
+    let id = f.goal(target(&[savings], 1000, "2027-01-31")).await.json()["id"]
+        .as_i64()
+        .unwrap();
+    f.app
+        .state
+        .db
+        .execute_batch(&format!(
+            "UPDATE goal SET created_at = '2025-10-01T00:00:00Z' WHERE id = {id}"
+        ))
+        .await
+        .unwrap();
+
+    let months = f
+        .admin
+        .get(&format!("/api/goals/{id}/months"))
+        .send()
+        .await
+        .json();
+    let february = months
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|month| month["yearMonth"] == "2025-11")
+        .unwrap();
+    assert_eq!(d(&february["actual"].to_string()), d("130"));
+    assert_eq!(february["source"], "SNAPSHOTS");
+    assert_eq!(february["incomplete"], false);
+    assert!(february["returns"].is_null());
+
+    let manual = f
+        .admin
+        .put(&format!("/api/goals/{id}/months/2025-11/manual"))
+        .json(&json!({"amount": 170}))
+        .send()
+        .await;
+    assert_eq!(manual.status, 200, "{}", manual.text());
+    let entry = manual.json();
+    assert_eq!(d(&entry["actual"].to_string()), d("130"));
+    assert_eq!(d(&entry["manualActual"].to_string()), d("170"));
+    assert_eq!(d(&entry["effective"].to_string()), d("170"));
+}
+
+#[tokio::test]
+async fn paired_transfers_precede_goal_creation_and_separate_monthly_returns() {
+    let f = Fixture::new().await;
+    let now = f.app.state.clock.now();
+    let mut savings_draft = NewAccount::new(f.member, "Connected savings", AccountType::Savings);
+    savings_draft.is_manual = false;
+    savings_draft.external_account_id = Some("bourso_goal_savings".to_owned());
+    savings_draft.last_synced_at = Some(now);
+    let savings = account(&f.app, savings_draft).await.id;
+    let mut source_draft = NewAccount::new(f.member, "Connected source", AccountType::Checking);
+    source_draft.is_manual = false;
+    source_draft.external_account_id = Some("bourso_goal_source".to_owned());
+    source_draft.last_synced_at = Some(now);
+    let source = account(&f.app, source_draft).await.id;
+
+    let today = f.app.state.clock.today();
+    let current_month = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
+    let month = |offset: i32, day: u32| {
+        current_month
+            .checked_sub_months(Months::new(offset as u32))
+            .and_then(|date| NaiveDate::from_ymd_opt(date.year(), date.month(), day))
+            .unwrap()
+    };
+    let month_end = |offset: i32| {
+        month(offset, 1)
+            .checked_add_months(Months::new(1))
+            .and_then(|date| date.pred_opt())
+            .unwrap()
+    };
+    let dates = [month(2, 10), month(1, 10), month(0, 10)];
+    for date in dates {
+        let debit = NewTransaction::new(source, date, "Transfer out", d("-100"));
+        let credit = NewTransaction::new(savings, date, "Transfer in", d("100"));
+        transactions::insert(&f.app.state.db, &debit, now)
+            .await
+            .unwrap();
+        transactions::insert(&f.app.state.db, &credit, now)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        transfers::pair_all(&f.app.state.db, f.member, today, now)
+            .await
+            .unwrap(),
+        6
+    );
+
+    let last_month = month_end(1);
+    let current_month_end = today;
+    let previous_month_end = month_end(2);
+    let before_previous_month_end = month_end(3);
+    let mut conn = f.app.state.db.pool_handle();
+    for (date, balance) in [
+        (before_previous_month_end, "1000"),
+        (previous_month_end, "1100"),
+        (last_month, "1260"),
+        (current_month_end, "1260"),
+    ] {
+        snapshots::upsert(&mut conn, savings, d(balance), d("0"), date, now)
+            .await
+            .unwrap();
+    }
+    let goal = f.goal(target(&[savings], 5000, "2027-03-31")).await.json();
+    let id = goal["id"].as_i64().unwrap();
+    // The automatic history starts before this goal was created.
+    let entries = f
+        .admin
+        .get(&format!("/api/goals/{id}/months"))
+        .send()
+        .await
+        .json();
+    assert_eq!(
+        entries[0]["yearMonth"],
+        month(2, 1).format("%Y-%m").to_string()
+    );
+    for (offset, expected) in [(2, "100"), (1, "100"), (0, "100")] {
+        let key = month(offset, 1).format("%Y-%m").to_string();
+        let value = entries
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|entry| entry["yearMonth"] == key)
+            .unwrap();
+        assert_eq!(d(&value["actual"].to_string()), d(expected));
+    }
+    let contribution_month = month(1, 1).format("%Y-%m").to_string();
+    let february = entries
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["yearMonth"] == contribution_month)
+        .unwrap();
+    assert_eq!(d(&february["actual"].to_string()), d("100"));
+    assert_eq!(d(&february["returns"].to_string()), d("60"));
+    assert_eq!(february["source"], "TRANSFERS");
+    let before_correction = f.admin.get(&format!("/api/goals/{id}")).send().await.json();
+    assert_eq!(
+        d(&before_correction["avgMonthlyContribution"].to_string()),
+        d("100")
+    );
+
+    f.admin
+        .put(&format!("/api/goals/{id}/months/{contribution_month}"))
+        .json(&json!({"amount": 80}))
+        .send()
+        .await;
+    f.admin
+        .put(&format!(
+            "/api/goals/{id}/months/{contribution_month}/manual"
+        ))
+        .json(&json!({"amount": 150}))
+        .send()
+        .await;
+    let edited = f
+        .admin
+        .get(&format!("/api/goals/{id}/months"))
+        .send()
+        .await
+        .json();
+    let february = edited
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["yearMonth"] == contribution_month)
+        .unwrap();
+    assert_eq!(d(&february["actual"].to_string()), d("100"));
+    assert_eq!(d(&february["objective"].to_string()), d("80"));
+    assert_eq!(d(&february["effective"].to_string()), d("150"));
+
+    let listed = f.admin.get("/api/goals").send().await.json();
+    let summary = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|summary| summary["id"] == id)
+        .unwrap();
+    let dashboard = f.admin.get("/api/dashboard").send().await.json();
+    let dashboard_summary = dashboard["goalSummaries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|summary| summary["id"] == id)
+        .unwrap();
+    assert_eq!(summary, dashboard_summary);
+    assert_eq!(d(&summary["avgMonthlyContribution"].to_string()), d("125"));
 }

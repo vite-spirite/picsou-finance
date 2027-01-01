@@ -20,7 +20,8 @@ export function monthMet(entry: GoalMonthEntry): boolean {
  * would count a month that may still be met as missed.
  */
 export function closedMonths(months: readonly GoalMonthEntry[], currentMonth: string): { count: number; met: number } {
-  const closed = months.filter((entry) => entry.yearMonth < currentMonth)
+  const closed = months.filter((entry) => entry.yearMonth < currentMonth
+    && (!entry.incomplete || entry.manualActual != null))
   return { count: closed.length, met: closed.filter(monthMet).length }
 }
 
@@ -33,8 +34,8 @@ export function monthTicks(months: readonly GoalMonthEntry[]): number[] {
   let low = 0
   let high = 0
   for (const entry of months) {
-    high = Math.max(high, entry.objective, entry.effective ?? 0)
-    low = Math.min(low, entry.effective ?? 0)
+    high = Math.max(high, entry.objective, entry.effective ?? 0, entry.returns ?? 0)
+    low = Math.min(low, entry.effective ?? 0, entry.returns ?? 0)
   }
   // A goal with nothing to draw yet still gets a scale, rather than every tick on zero. The
   // adaptive steps are the other charts' (25, 30, 40...): the default one drew 0, 35, 70, 105.

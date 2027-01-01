@@ -54,6 +54,14 @@ describe('closedMonths', () => {
     ]
     expect(closedMonths(months, '2026-08')).toEqual({ count: 3, met: 1 })
   })
+
+  it('includes an incomplete month when its contribution was entered manually', () => {
+    const months = [
+      month('2026-05', { incomplete: true }),
+      month('2026-06', { incomplete: true, manualActual: 100, effective: 100 }),
+    ]
+    expect(closedMonths(months, '2026-08')).toEqual({ count: 1, met: 1 })
+  })
 })
 
 describe('monthMet', () => {
@@ -73,6 +81,12 @@ describe('monthTicks', () => {
     const ticks = monthTicks([month('2026-05', { effective: -150, objective: 580 })])
     expect(ticks[0]).toBeLessThanOrEqual(-150)
     expect(ticks.at(-1)).toBeGreaterThanOrEqual(580)
+  })
+
+  it('includes losses below the contributions on the scale', () => {
+    const ticks = monthTicks([month('2026-05', { effective: 100, returns: -60 })])
+    expect(ticks[0]).toBeLessThanOrEqual(-60)
+    expect(ticks.at(-1)).toBeGreaterThanOrEqual(100)
   })
 
   it('still has a scale when there is nothing to draw', () => {

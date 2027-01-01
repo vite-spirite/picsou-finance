@@ -65,10 +65,15 @@ describe('buildTodo', () => {
     expect(items).toEqual([])
   })
 
-  it('lists a target falling behind, never a recurring plan or a goal on track', () => {
+  it('lists a target falling behind when its pace is known', () => {
     const items = buildTodo({
       ...base,
-      goals: [goal(), goal({ id: 4, isOnTrack: true }), goal({ id: 5, type: 'RECURRING_INVESTMENT', targetAmount: null })],
+      goals: [
+        goal(),
+        goal({ id: 4, isOnTrack: true }),
+        goal({ id: 5, type: 'RECURRING_INVESTMENT', targetAmount: null }),
+        goal({ id: 6, isOnTrack: null }),
+      ],
     })
     expect(items).toEqual([{ kind: 'goal', key: 'goal-3', goalId: 3, name: 'Voyage', monthlyNeeded: 250, deadlinePassed: false }])
   })

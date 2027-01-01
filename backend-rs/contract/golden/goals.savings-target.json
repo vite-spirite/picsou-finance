@@ -54,7 +54,6 @@
         "currentTotal": 2000.00000000,
         "deadline": "<month+18:last>",
         "id": "<id:1>",
-        "isOnTrack": true,
         "monthlyNeeded": 1000.00,
         "monthsLeft": 18,
         "name": "Apport maison",
@@ -102,7 +101,6 @@
           "currentTotal": 2000.00000000,
           "deadline": "<month+18:last>",
           "id": "<id:1>",
-          "isOnTrack": true,
           "monthlyNeeded": 1000.00,
           "monthsLeft": 18,
           "name": "Apport maison",
@@ -150,7 +148,6 @@
         "currentTotal": 2000.00000000,
         "deadline": "<month+18:last>",
         "id": "<id:1>",
-        "isOnTrack": true,
         "monthlyNeeded": 1000.00,
         "monthsLeft": 18,
         "name": "Apport maison",
@@ -197,7 +194,6 @@
         "currentTotal": 2000.00000000,
         "deadline": "<month+18:last>",
         "id": "<id:1>",
-        "isOnTrack": true,
         "monthlyNeeded": 1277.81,
         "monthsLeft": 18,
         "name": "Apport appartement",
@@ -225,78 +221,97 @@
     {
       "body": [
         {
+          "incomplete": true,
           "objective": 1277.81,
           "yearMonth": "<month>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+1>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+2>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+3>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+4>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+5>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+6>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+7>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+8>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+9>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+10>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+11>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+12>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+13>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+14>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+15>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+16>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+17>"
         },
         {
+          "incomplete": false,
           "objective": 1277.81,
           "yearMonth": "<month+18>"
         }
