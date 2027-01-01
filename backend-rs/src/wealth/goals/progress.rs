@@ -3,19 +3,20 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::db::DbHandle;
-use chrono::{Datelike, Months, NaiveDate};
+use chrono::NaiveDate;
 use chrono_tz::Tz;
 use rust_decimal::Decimal;
 
 use super::dto::{GoalAllocationResponse, GoalProgressResponse, GoalType};
+use super::history::{History, MonthActuals};
 use super::months::{YearMonth, months_between};
 use super::repo::{self, Goal, MonthTable};
 use crate::AppState;
 use crate::error::{AppError, AppResult};
-use crate::ledger::decimal::{HALF_UP, divide, set_scale};
+use crate::ledger::decimal::{HALF_UP, divide};
 use crate::ledger::model::{Account, AccountType};
 use crate::ledger::prices::PriceRead;
-use crate::ledger::{access, holdings, snapshots, valuation};
+use crate::ledger::{access, holdings, valuation};
 
 /// What every figure is relative to: the prices, today and the zone a creation instant is read in.
 pub struct Ctx<'a> {
@@ -49,7 +50,7 @@ pub struct Figures {
     pub months_left: i64,
     pub monthly_needed: Decimal,
     pub avg_monthly_contribution: Option<Decimal>,
-    pub is_on_track: bool,
+    pub is_on_track: Option<bool>,
     pub surplus: Decimal,
 }
 
@@ -101,8 +102,18 @@ pub async fn figures(conn: &mut DbHandle<'_>, ctx: &Ctx<'_>, goal: &Goal) -> App
     } else {
         Decimal::ZERO
     };
-    let avg_monthly_contribution = avg_monthly_contribution(&mut *conn, ctx, goal).await?;
-    let is_on_track = is_on_track(&mut *conn, ctx, goal, monthly_needed).await?;
+    let actuals = MonthActuals::load(&mut *conn, ctx, goal).await?;
+    let manuals = repo::month_amounts(&mut *conn, MonthTable::Manual, goal.id).await?;
+    let overrides = repo::month_amounts(&mut *conn, MonthTable::Override, goal.id).await?;
+    let avg_monthly_contribution = avg_monthly_from_actuals(ctx, &actuals, Some(&manuals));
+    let on_track = is_on_track_from_actuals(
+        ctx,
+        goal,
+        monthly_needed,
+        &actuals,
+        Some(&overrides),
+        Some(&manuals),
+    );
     let surplus = avg_monthly_contribution.map_or(Decimal::ZERO, |avg| avg - monthly_needed);
     Ok(Figures {
         current_total,
@@ -110,7 +121,7 @@ pub async fn figures(conn: &mut DbHandle<'_>, ctx: &Ctx<'_>, goal: &Goal) -> App
         months_left,
         monthly_needed,
         avg_monthly_contribution,
-        is_on_track,
+        is_on_track: on_track,
         surplus,
     })
 }
@@ -121,142 +132,93 @@ pub async fn monthly_needed(
     ctx: &Ctx<'_>,
     goal: &Goal,
 ) -> AppResult<Decimal> {
-    Ok(figures(conn, ctx, goal).await?.monthly_needed)
+    let (target, deadline) = require_target(goal)?;
+    let needed = target - current_total(conn, ctx, goal).await?;
+    let months_left = months_between(ctx.today, deadline);
+    Ok(if months_left > 0 {
+        divide(needed, Decimal::from(months_left), 2, HALF_UP)
+    } else {
+        needed
+    })
 }
 
-/// Snapshot deltas over the last three months, weighted by the goal owner's share and summed
-/// over the accounts; else the mean of the manual contributions; None when neither has data.
-async fn avg_monthly_contribution(
-    conn: &mut DbHandle<'_>,
+fn avg_monthly_from_actuals(
     ctx: &Ctx<'_>,
-    goal: &Goal,
-) -> sqlx::Result<Option<Decimal>> {
-    let since = ctx
-        .today
-        .checked_sub_months(Months::new(3))
-        .and_then(|d| d.with_day0(0))
-        .expect("a representable date");
-    let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
-    let mut total = Decimal::ZERO;
-    let mut with_data = 0;
-    for account in &goal.accounts {
-        let rows = snapshots::find_recent_by_account(&mut *conn, account.id, since).await?;
-        if let (Some(first), Some(last)) = (rows.first(), rows.last())
-            && rows.len() >= 2
+    actuals: &MonthActuals<'_>,
+    manuals: Option<&HashMap<String, Decimal>>,
+) -> Option<Decimal> {
+    let end = ctx.current_month().plus_months(-1);
+    let mut month = end.plus_months(-2);
+    let mut sum = Decimal::ZERO;
+    let mut count = 0_i64;
+    while month <= end {
+        let key = month.to_string();
+        if let Some(value) = manuals
+            .and_then(|rows| rows.get(&key))
+            .copied()
+            .or_else(|| {
+                let computed = actuals.of(month);
+                if computed.incomplete {
+                    None
+                } else {
+                    computed.actual
+                }
+            })
         {
-            let months = months_between(first.date, last.date).max(1);
-            let mut delta = last.balance - first.balance;
-            if account.account_type == AccountType::Loan {
-                delta = -delta;
-            }
-            let share = shares.get(&account.id).copied().unwrap_or_default();
-            total += divide(
-                access::weigh(delta, share),
-                Decimal::from(months),
-                2,
-                HALF_UP,
-            );
-            with_data += 1;
+            sum += value;
+            count += 1;
         }
+        month = month.plus_months(1);
     }
-    if with_data > 0 {
-        return Ok(Some(total));
+    if count > 0 {
+        return Some(divide(sum, Decimal::from(count), 2, HALF_UP));
     }
-    let manuals = repo::month_amounts(&mut *conn, MonthTable::Manual, goal.id).await?;
-    if manuals.is_empty() {
-        return Ok(None);
-    }
+    let manuals = manuals.filter(|rows| !rows.is_empty())?;
     let sum: Decimal = manuals.values().sum();
-    Ok(Some(divide(sum, Decimal::from(manuals.len()), 2, HALF_UP)))
+    Some(divide(sum, Decimal::from(manuals.len()), 2, HALF_UP))
 }
 
-/// Σ effective >= Σ objective over the months from creation to the current one (excluded);
-/// months without data are skipped, and no data at all is the benefit of the doubt.
-async fn is_on_track(
-    conn: &mut DbHandle<'_>,
+fn is_on_track_from_actuals(
     ctx: &Ctx<'_>,
     goal: &Goal,
     monthly_needed: Decimal,
-) -> sqlx::Result<bool> {
-    if monthly_needed <= Decimal::ZERO || ctx.created_month(goal) >= ctx.current_month() {
-        return Ok(true);
+    actuals: &MonthActuals<'_>,
+    overrides: Option<&HashMap<String, Decimal>>,
+    manuals: Option<&HashMap<String, Decimal>>,
+) -> Option<bool> {
+    if monthly_needed <= Decimal::ZERO {
+        return Some(true);
     }
-    let overrides = repo::month_amounts(&mut *conn, MonthTable::Override, goal.id).await?;
-    let manuals = repo::month_amounts(&mut *conn, MonthTable::Manual, goal.id).await?;
-    let actuals = MonthActuals::load(&mut *conn, ctx, goal).await?;
-    Ok(is_on_track_from_batch(
-        ctx,
-        goal,
-        monthly_needed,
-        &actuals.shares,
-        &actuals.balances,
-        Some(&overrides),
-        Some(&manuals),
-    ))
-}
-
-/// End-of-month balance minus end-of-previous-month balance, weighted by the goal owner's share
-/// and summed over the accounts that have both (a LOAN paid down counts as progress); None for a
-/// future month or without data.
-pub async fn actual_for_month(
-    conn: &mut DbHandle<'_>,
-    ctx: &Ctx<'_>,
-    goal: &Goal,
-    ym: YearMonth,
-) -> sqlx::Result<Option<Decimal>> {
-    Ok(MonthActuals::load(conn, ctx, goal).await?.of(ym))
-}
-
-/// [`actual_for_month`] for any month of one goal, from the shares and the balance history
-/// read once: a goal's calendar or on-track check spans every month since its creation.
-pub struct MonthActuals<'g> {
-    goal: &'g Goal,
-    current: YearMonth,
-    shares: HashMap<i64, Decimal>,
-    /// Each account's snapshot balances, oldest first, up to the end of the current month.
-    balances: HashMap<i64, Vec<(NaiveDate, Decimal)>>,
-}
-
-impl<'g> MonthActuals<'g> {
-    pub async fn load(
-        conn: &mut DbHandle<'_>,
-        ctx: &Ctx<'_>,
-        goal: &'g Goal,
-    ) -> sqlx::Result<Self> {
-        let current = ctx.current_month();
-        let shares = access::shares_for(&mut *conn, &goal.accounts, goal.member_id).await?;
-        let ids: Vec<i64> = goal.accounts.iter().map(|a| a.id).collect();
-        // Not the days carried back before a property or a loan was added (#1490): the step to its
-        // first real value is no month's saving.
-        let mut balances: HashMap<i64, Vec<(NaiveDate, Decimal)>> = HashMap::new();
-        if !ids.is_empty() {
-            let rows: Vec<(i64, NaiveDate, Decimal)> = crate::db::query_as(
-                "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) AND date <= $2 AND carried_back = FALSE \
-                 ORDER BY account_id, date",
-            )
-            .bind(&ids)
-            .bind(current.at_end_of_month())
-            .fetch_all(&mut *conn)
-            .await?;
-            for (account_id, date, balance) in rows {
-                balances
-                    .entry(account_id)
-                    .or_default()
-                    .push((date, balance));
-            }
-        }
-        Ok(Self {
-            goal,
-            current,
-            shares,
-            balances,
-        })
+    let mut month = ctx.created_month(goal);
+    let end = ctx.current_month();
+    if month >= end {
+        let current = actuals.of(end);
+        let manual = manuals.is_some_and(|rows| rows.contains_key(&end.to_string()));
+        return (manual || (!current.incomplete && current.actual.is_some())).then_some(true);
     }
-
-    pub fn of(&self, ym: YearMonth) -> Option<Decimal> {
-        actual_for_month_from_batch(self.goal, self.current, ym, &self.shares, &self.balances)
+    let mut objective = Decimal::ZERO;
+    let mut effective = Decimal::ZERO;
+    while month < end {
+        let key = month.to_string();
+        let actual = actuals.of(month);
+        let value = manuals
+            .and_then(|rows| rows.get(&key))
+            .copied()
+            .or_else(|| {
+                if actual.incomplete {
+                    None
+                } else {
+                    actual.actual
+                }
+            })?;
+        objective += overrides
+            .and_then(|rows| rows.get(&key))
+            .copied()
+            .unwrap_or(monthly_needed);
+        effective += value;
+        month = month.plus_months(1);
     }
+    Some(effective >= objective)
 }
 
 async fn allocation_responses(
@@ -290,133 +252,6 @@ pub struct PreloadedContext<'a> {
     pub shares: &'a HashMap<i64, Decimal>,
     pub batch: &'a valuation::ValuationBatch,
     pub covered_ids: &'a HashSet<i64>,
-}
-
-fn on_or_before(
-    balances: &HashMap<i64, Vec<(NaiveDate, Decimal)>>,
-    account_id: i64,
-    date: NaiveDate,
-) -> Option<Decimal> {
-    let rows = balances.get(&account_id)?;
-    let end = rows.partition_point(|(d, _)| *d <= date);
-    end.checked_sub(1).map(|i| rows[i].1)
-}
-
-fn actual_for_month_from_batch(
-    goal: &Goal,
-    current: YearMonth,
-    ym: YearMonth,
-    shares: &HashMap<i64, Decimal>,
-    balances: &HashMap<i64, Vec<(NaiveDate, Decimal)>>,
-) -> Option<Decimal> {
-    if ym > current {
-        return None;
-    }
-    let previous_end = ym.plus_months(-1).at_end_of_month();
-    let this_end = ym.at_end_of_month();
-    let mut total = Decimal::ZERO;
-    let mut any = false;
-    for account in &goal.accounts {
-        if let (Some(previous), Some(curr)) = (
-            on_or_before(balances, account.id, previous_end),
-            on_or_before(balances, account.id, this_end),
-        ) {
-            let mut delta = curr - previous;
-            if account.account_type == AccountType::Loan {
-                delta = -delta;
-            }
-            let share = shares.get(&account.id).copied().unwrap_or_default();
-            total += access::weigh(delta, share);
-            any = true;
-        }
-    }
-    any.then(|| set_scale(total, 2, HALF_UP))
-}
-
-fn avg_monthly_contribution_from_batch(
-    ctx: &Ctx<'_>,
-    goal: &Goal,
-    shares: &HashMap<i64, Decimal>,
-    balances: &HashMap<i64, Vec<(NaiveDate, Decimal)>>,
-    manuals: Option<&HashMap<String, Decimal>>,
-) -> Option<Decimal> {
-    let since = ctx
-        .today
-        .checked_sub_months(Months::new(3))
-        .and_then(|d| d.with_day0(0))
-        .expect("a representable date");
-    let mut total = Decimal::ZERO;
-    let mut with_data = 0;
-    for account in &goal.accounts {
-        let Some(all_rows) = balances.get(&account.id) else {
-            continue;
-        };
-        let start = all_rows.partition_point(|(d, _)| *d < since);
-        let recent = &all_rows[start..];
-        if let (Some((first_date, first_bal)), Some((last_date, last_bal))) =
-            (recent.first(), recent.last())
-            && recent.len() >= 2
-        {
-            let months = months_between(*first_date, *last_date).max(1);
-            let mut delta = *last_bal - *first_bal;
-            if account.account_type == AccountType::Loan {
-                delta = -delta;
-            }
-            let share = shares.get(&account.id).copied().unwrap_or_default();
-            total += divide(
-                access::weigh(delta, share),
-                Decimal::from(months),
-                2,
-                HALF_UP,
-            );
-            with_data += 1;
-        }
-    }
-    if with_data > 0 {
-        return Some(total);
-    }
-    let manuals = manuals.filter(|m| !m.is_empty())?;
-    let sum: Decimal = manuals.values().sum();
-    Some(divide(sum, Decimal::from(manuals.len()), 2, HALF_UP))
-}
-
-fn is_on_track_from_batch(
-    ctx: &Ctx<'_>,
-    goal: &Goal,
-    monthly_needed: Decimal,
-    shares: &HashMap<i64, Decimal>,
-    balances: &HashMap<i64, Vec<(NaiveDate, Decimal)>>,
-    overrides: Option<&HashMap<String, Decimal>>,
-    manuals: Option<&HashMap<String, Decimal>>,
-) -> bool {
-    if monthly_needed <= Decimal::ZERO {
-        return true;
-    }
-    let current = ctx.current_month();
-    let mut cursor = ctx.created_month(goal);
-    if cursor >= current {
-        return true;
-    }
-    let mut objective = Decimal::ZERO;
-    let mut effective = Decimal::ZERO;
-    let mut any = false;
-    while cursor < current {
-        let ym = cursor.to_string();
-        let actual = match manuals.and_then(|m| m.get(&ym)) {
-            Some(manual) => Some(*manual),
-            None => actual_for_month_from_batch(goal, current, cursor, shares, balances),
-        };
-        if let Some(actual) = actual {
-            objective += overrides
-                .and_then(|o| o.get(&ym))
-                .copied()
-                .unwrap_or(monthly_needed);
-            effective += actual;
-            any = true;
-        }
-        cursor = cursor.plus_months(1);
-    }
-    !any || effective >= objective
 }
 
 /// Batched counterpart of [`to_response`] for all goals of one member (`GET /api/goals` and
@@ -542,44 +377,7 @@ pub async fn to_responses_batch(
     let overrides_by_goal =
         repo::month_amounts_for_goals(&mut *conn, MonthTable::Override, &savings_goal_ids).await?;
 
-    let mut balances: HashMap<i64, Vec<(NaiveDate, Decimal)>> = HashMap::new();
-    if !savings_account_ids.is_empty() {
-        let current_month = ctx.current_month();
-        let needs_full_history = goals.iter().any(|g| {
-            g.goal_type == GoalType::SavingsTarget && ctx.created_month(g) < current_month
-        });
-        let rows: Vec<(i64, NaiveDate, Decimal)> = if needs_full_history {
-            crate::db::query_as(
-                "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) AND carried_back = FALSE \
-                 ORDER BY account_id, date",
-            )
-            .bind(&savings_account_ids)
-            .fetch_all(&mut *conn)
-            .await?
-        } else {
-            let since = ctx
-                .today
-                .checked_sub_months(Months::new(3))
-                .and_then(|d| d.with_day0(0))
-                .expect("a representable date");
-            crate::db::query_as(
-                "SELECT account_id, date, balance FROM balance_snapshot \
-                 WHERE account_id = ANY($1) AND date >= $2 AND carried_back = FALSE \
-                 ORDER BY account_id, date",
-            )
-            .bind(&savings_account_ids)
-            .bind(since)
-            .fetch_all(&mut *conn)
-            .await?
-        };
-        for (account_id, date, balance) in rows {
-            balances
-                .entry(account_id)
-                .or_default()
-                .push((date, balance));
-        }
-    }
+    let history = History::load(&mut *conn, &ctx, member_id, &savings_account_ids).await?;
 
     let mut out = Vec::with_capacity(goals.len());
     for goal in goals {
@@ -613,7 +411,7 @@ pub async fn to_responses_batch(
             months_left: 0,
             monthly_needed: None,
             avg_monthly_contribution: None,
-            is_on_track: true,
+            is_on_track: Some(true),
             surplus: None,
             monthly_amount: goal.monthly_amount,
             expected_return: goal.expected_return,
@@ -664,14 +462,14 @@ pub async fn to_responses_batch(
                 };
                 let manuals = manuals_by_goal.get(&goal.id);
                 let overrides = overrides_by_goal.get(&goal.id);
-                let avg =
-                    avg_monthly_contribution_from_batch(&ctx, goal, &shares, &balances, manuals);
-                let on_track = is_on_track_from_batch(
+                let month_actuals =
+                    MonthActuals::from_history(&ctx, goal, &shares, history.clone());
+                let avg = avg_monthly_from_actuals(&ctx, &month_actuals, manuals);
+                let on_track = is_on_track_from_actuals(
                     &ctx,
                     goal,
                     monthly_needed,
-                    &shares,
-                    &balances,
+                    &month_actuals,
                     overrides,
                     manuals,
                 );
@@ -721,7 +519,7 @@ pub async fn to_response(
         months_left: 0,
         monthly_needed: None,
         avg_monthly_contribution: None,
-        is_on_track: true,
+        is_on_track: Some(true),
         surplus: None,
         monthly_amount: goal.monthly_amount,
         expected_return: goal.expected_return,

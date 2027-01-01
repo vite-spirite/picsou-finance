@@ -2,6 +2,7 @@
 
 mod dividends;
 mod goals;
+mod goals_coverage;
 mod peer_loans;
 mod real_estate;
 mod savings;

@@ -7,6 +7,7 @@ import type { GoalProgress } from '@/types/api'
 
 const hooks = vi.hoisted(() => ({
   useGoal: vi.fn(),
+  useGoalMonths: vi.fn(),
   useDeleteGoal: vi.fn(),
   useHistory: vi.fn(),
   chart: { props: null as ValueChartProps | null },
@@ -23,6 +24,7 @@ vi.mock('react-i18next', () => ({
 
 vi.mock('@/features/goals/hooks', () => ({
   useGoal: hooks.useGoal,
+  useGoalMonths: hooks.useGoalMonths,
   useDeleteGoal: hooks.useDeleteGoal,
 }))
 
@@ -120,6 +122,7 @@ const localMs = (iso: string) => new Date(`${iso}T00:00:00`).getTime()
 
 describe('GoalDetailPage', () => {
   beforeEach(() => {
+    hooks.useGoalMonths.mockReturnValue({})
     vi.useFakeTimers({ toFake: ['Date'] })
     vi.setSystemTime(new Date(2026, 7, 19, 12))
     // jsdom lays nothing out and has no scrollIntoView.
@@ -197,6 +200,21 @@ describe('GoalDetailPage', () => {
     renderRoute('/goals/2')
 
     expect(hooks.chart.props!.points[0]).toMatchObject({ t: localMs('2025-11-30'), total: 3000 })
+  })
+
+  it('starts the curve at the earlier month supplied by the transfers history', () => {
+    mockGoal()
+    hooks.useGoalMonths.mockReturnValue({ data: [{ yearMonth: '2025-11', source: 'TRANSFERS' }] })
+    renderRoute('/goals/2')
+
+    expect(hooks.chart.props!.points[0]).toMatchObject({ t: localMs('2025-11-30'), total: 3000 })
+  })
+
+  it('explains when there is too little history to assess the pace', () => {
+    mockGoal({ isOnTrack: null })
+    renderRoute('/goals/2')
+
+    expect(screen.getByText('goals.months.paceUnavailable')).toBeInTheDocument()
   })
 
   it('draws no pace line and says no outlook when nothing went in lately', () => {

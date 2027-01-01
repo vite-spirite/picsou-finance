@@ -116,6 +116,24 @@ describe('GoalMonthsSection', () => {
     expect(screen.getByRole('button', { name: 'Avril 2026' })).toHaveAccessibleDescription(/goals\.months\.tipNoData/)
   })
 
+  it('shows returns separately and describes how each contribution was computed', async () => {
+    hooks.months = [
+      entry('2026-05', { actual: 100, source: 'TRANSFERS', returns: -60 }),
+      entry('2026-06', { actual: 100, source: 'SNAPSHOTS' }),
+      entry('2026-07', { incomplete: true }),
+    ]
+    renderMonths()
+
+    expect(screen.getByText('goals.months.legend.returns')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Mai 2026' })).toHaveAccessibleDescription(
+      /goals\.months\.sourceTransfers.*goals\.months\.tipReturns.*60/,
+    )
+    expect(screen.getByRole('button', { name: 'Juillet 2026' })).toHaveAccessibleDescription(
+      /goals\.months\.tipIncomplete/,
+    )
+    expect(within(await openMonth('Juin 2026')).getByText('goals.months.sourceSnapshots')).toBeInTheDocument()
+  })
+
   it('is one stop in the tab order, on the month in progress, the arrows moving between months', () => {
     renderMonths()
 

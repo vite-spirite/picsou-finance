@@ -60,7 +60,7 @@ export function buildTodo({ banks, uncategorizedCount = 0, recurringToConfirm = 
 
   for (const g of goals) {
     // `isOnTrack` is a placeholder `true` on a recurring plan; only a target can fall behind.
-    if (g.type === 'RECURRING_INVESTMENT' || g.isOnTrack || g.targetAmount == null) continue
+    if (g.type === 'RECURRING_INVESTMENT' || g.isOnTrack !== false || g.targetAmount == null) continue
     items.push({
       kind: 'goal',
       key: `goal-${g.id}`,

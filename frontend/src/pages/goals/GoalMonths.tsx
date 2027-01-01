@@ -32,6 +32,12 @@ const HEADROOM = 12
 const PLOT_BOX = PLOT_HEIGHT + HEADROOM
 /** A month short of its objective, in the grey that data takes beside the green ramp. */
 const SHORT_FILL = 'color-mix(in oklab, var(--color-muted-foreground) 60%, transparent)'
+const RETURN_FILL = 'var(--color-text-secondary)'
+const sourceLabels = {
+  TRANSFERS: 'goals.months.sourceTransfers',
+  SNAPSHOTS: 'goals.months.sourceSnapshots',
+  MIXED: 'goals.months.sourceMixed',
+} as const
 
 /** "Mars 2026", for a title or a button's name: the month format's own is lower case in French. */
 function capitalized(value: string, locale: string): string {
@@ -125,10 +131,11 @@ function MonthBars({
             const corrected = entry.manualActual != null || entry.override != null
             const title = capitalized(monthName(entry.yearMonth), locale)
             const saved = isFuture ? null : entry.effective
+            const returns = isFuture ? null : entry.returns
             // Still to come: the months ahead, and the month in progress while nothing is known of
             // it. A past month with nothing known (one added before the goal) is not: it keeps
             // its objective's line and no bar, rather than the outline of a month to come.
-            const pending = isFuture || (isCurrent && saved == null)
+            const pending = isFuture || (isCurrent && saved == null && !entry.incomplete)
             const tip = [
               isCurrent ? t('goals.months.tipCurrent') : null,
               saved != null
@@ -138,6 +145,9 @@ function MonthBars({
                   : t('goals.months.tipNoData', { objective: whole(entry.objective) }),
               entry.manualActual != null ? t('goals.months.tipManual') : null,
               entry.override != null ? t('goals.months.tipOverride') : null,
+              entry.source ? t(sourceLabels[entry.source]) : null,
+              entry.incomplete ? t('goals.months.tipIncomplete') : null,
+              returns != null ? t('goals.months.tipReturns', { amount: whole(returns) }) : null,
             ].filter(Boolean).join(' ')
             const top = Math.min(y(saved ?? entry.objective), y(entry.objective))
             return (
@@ -174,11 +184,22 @@ function MonthBars({
                         {saved != null && (
                           <span
                             aria-hidden
-                            className={cn('absolute left-1/2 w-3/5 max-w-7 -translate-x-1/2', saved >= 0 ? 'rounded-t-[4px]' : 'rounded-b-[4px]')}
+                            className={cn('absolute -translate-x-1/2', returns == null ? 'left-1/2 w-3/5 max-w-7' : 'left-[32%] w-[28%] max-w-4', saved >= 0 ? 'rounded-t-[4px]' : 'rounded-b-[4px]')}
                             style={{
                               top: Math.min(y(saved), y(0)),
                               height: Math.max(2, Math.abs(y(saved) - y(0))),
                               background: monthMet(entry) ? 'var(--chart-1)' : SHORT_FILL,
+                            }}
+                          />
+                        )}
+                        {returns != null && (
+                          <span
+                            aria-hidden
+                            className="absolute left-[68%] w-[28%] max-w-4 -translate-x-1/2 rounded-sm"
+                            style={{
+                              top: Math.min(y(returns), y(0)),
+                              height: Math.max(2, Math.abs(y(returns) - y(0))),
+                              background: RETURN_FILL,
                             }}
                           />
                         )}
@@ -235,11 +256,12 @@ function MonthBars({
 }
 
 /** The legend's marks, drawn as the bars draw them. */
-function LegendMark({ kind }: { kind: 'met' | 'short' | 'objective' | 'future' | 'corrected' }) {
+function LegendMark({ kind }: { kind: 'met' | 'short' | 'returns' | 'objective' | 'future' | 'corrected' }) {
   return (
     <span aria-hidden className="relative inline-flex h-3 w-3 shrink-0 items-end justify-center">
       {kind === 'met' && <span className="h-3 w-2 rounded-t-[2px] bg-[var(--chart-1)]" />}
       {kind === 'short' && <span className="h-2 w-2 rounded-t-[2px]" style={{ background: SHORT_FILL }} />}
+      {kind === 'returns' && <span className="h-2 w-2 rounded-sm" style={{ background: RETURN_FILL }} />}
       {kind === 'objective' && <span className="mb-1.5 h-0.5 w-3 rounded-full bg-[var(--color-text-primary)]" />}
       {kind === 'future' && <span className="h-3 w-2 rounded-t-[2px] border-2 border-b-0 border-dashed border-[var(--color-muted-foreground)]/50" />}
       {kind === 'corrected' && <span className="mb-1 size-1.5 rounded-full bg-[var(--color-text-primary)]" />}
@@ -350,6 +372,11 @@ function MonthDialog({
           width="100%"
         />
       )}
+      {!isFuture && (entry.source || entry.incomplete) && (
+        <Text color="secondary">
+          {[entry.source ? t(sourceLabels[entry.source]) : null, entry.incomplete ? t('goals.months.tipIncomplete') : null].filter(Boolean).join(' ')}
+        </Text>
+      )}
       <PrivateAmountField
         label={t('goals.months.objectiveField')}
         description={t('goals.months.objectiveHint', { amount: exact(computedObjective) })}
@@ -387,14 +414,15 @@ export function GoalMonthsSection({ goal, today }: { goal: GoalProgress; today: 
           : t('goals.months.summary', { count: closed.met, total: closed.count })
   // The legend names only what the bars show: "below the objective" under a goal that never
   // missed one would send the reader looking for a grey bar.
-  const shown = new Set<'met' | 'short' | 'objective' | 'future' | 'corrected'>()
+  const shown = new Set<'met' | 'short' | 'returns' | 'objective' | 'future' | 'corrected'>()
   for (const month of months ?? []) {
     const future = month.yearMonth > currentMonth
-    if (future || (month.yearMonth === currentMonth && month.effective == null)) shown.add('future')
+    if (future || (month.yearMonth === currentMonth && month.effective == null && !month.incomplete)) shown.add('future')
     else {
       if (month.effective != null) shown.add(monthMet(month) ? 'met' : 'short')
       shown.add('objective')
     }
+    if (!future && month.returns != null) shown.add('returns')
     if (month.manualActual != null || month.override != null) shown.add('corrected')
   }
   const backfillError = extendYear.error ?? extendMonth.error
@@ -415,7 +443,7 @@ export function GoalMonthsSection({ goal, today }: { goal: GoalProgress; today: 
         <>
           <MonthBars months={months} currentMonth={currentMonth} onSelect={setSelected} />
           <ul className="flex flex-wrap gap-x-4 gap-y-1">
-            {(['met', 'short', 'objective', 'future', 'corrected'] as const).filter((kind) => shown.has(kind)).map((kind) => (
+            {(['met', 'short', 'returns', 'objective', 'future', 'corrected'] as const).filter((kind) => shown.has(kind)).map((kind) => (
               <li key={kind} className="flex items-center gap-1.5">
                 <LegendMark kind={kind} />
                 <Text type="supporting" color="secondary">{t(`goals.months.legend.${kind}`)}</Text>

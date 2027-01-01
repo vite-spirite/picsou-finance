@@ -1323,13 +1323,20 @@
       "tipNoData": "Nothing known for this month, against an objective of {{objective}}.",
       "tipFuture": "Objective of {{objective}}.",
       "tipManual": "Amount entered by hand.",
+      "sourceTransfers": "Source: paired transfers.",
+      "sourceSnapshots": "Source: change in balance.",
+      "sourceMixed": "Source: paired transfers and changes in balance.",
+      "tipIncomplete": "Transfer history is incomplete.",
+      "paceUnavailable": "There’s too little history to tell whether this goal is on track.",
+      "tipReturns": "Returns: {{amount}}.",
       "tipOverride": "Objective changed by hand.",
       "legend": {
         "met": "Objective met",
         "short": "Below the objective",
         "objective": "Month's objective",
         "future": "To come",
-        "corrected": "Corrected by hand"
+        "corrected": "Corrected by hand",
+        "returns": "Returns"
       },
       "empty": "No month to follow yet.",
       "backfillHint": "Were you saving before you created the goal? Add the months before.",

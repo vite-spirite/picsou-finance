@@ -1313,13 +1313,20 @@
       "tipNoData": "Für diesen Monat ist nichts bekannt, bei einem Ziel von {{objective}}.",
       "tipFuture": "Ziel von {{objective}}.",
       "tipManual": "Betrag von Hand eingetragen.",
+      "sourceTransfers": "Quelle: zugeordnete Überweisungen.",
+      "sourceSnapshots": "Quelle: Saldoänderung.",
+      "sourceMixed": "Quelle: zugeordnete Überweisungen und Saldoänderungen.",
+      "tipIncomplete": "Der Überweisungsverlauf ist unvollständig.",
+      "paceUnavailable": "Der Verlauf reicht für eine Beurteilung des Sparfortschritts nicht aus.",
+      "tipReturns": "Rendite: {{amount}}.",
       "tipOverride": "Ziel von Hand geändert.",
       "legend": {
         "met": "Ziel erreicht",
         "short": "Unter dem Ziel",
         "objective": "Monatsziel",
         "future": "Kommend",
-        "corrected": "Von Hand korrigiert"
+        "corrected": "Von Hand korrigiert",
+        "returns": "Rendite"
       },
       "empty": "Noch kein Monat zu verfolgen.",
       "backfillHint": "Hast du schon vor dem Ziel gespart? Füge die Monate davor hinzu.",

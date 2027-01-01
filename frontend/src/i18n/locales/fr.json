@@ -1323,13 +1323,20 @@
       "tipNoData": "Rien de connu pour ce mois, pour un objectif de {{objective}}.",
       "tipFuture": "Objectif de {{objective}}.",
       "tipManual": "Montant déclaré à la main.",
+      "sourceTransfers": "Source : transferts appariés.",
+      "sourceSnapshots": "Source : variation du solde.",
+      "sourceMixed": "Source : transferts appariés et variations de solde.",
+      "tipIncomplete": "L’historique des transferts est incomplet.",
+      "paceUnavailable": "L’historique est insuffisant pour savoir si l’objectif est dans les temps.",
+      "tipReturns": "Rendement : {{amount}}.",
       "tipOverride": "Objectif modifié à la main.",
       "legend": {
         "met": "Objectif atteint",
         "short": "En dessous de l'objectif",
         "objective": "Objectif du mois",
         "future": "À venir",
-        "corrected": "Corrigé à la main"
+        "corrected": "Corrigé à la main",
+        "returns": "Rendement"
       },
       "empty": "Aucun mois à suivre pour l'instant.",
       "backfillHint": "Vous épargniez déjà avant de créer l'objectif ? Ajoutez les mois précédents.",
